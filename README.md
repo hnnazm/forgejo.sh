@@ -6,23 +6,14 @@ Infrastructure as code for a dedicated Debian 12 Forgejo host running rootful Po
 
 ## Provisioning layers
 
-1. `terraform/` manages Cloudflare Tunnel, DNS, and public ingress.
-2. `ansible/` (added in the next phase) provisions the Debian host and services.
+1. The Cloudflare Tunnel, its route and DNS record are managed in the `lab/platform` repository, in `terraform/forgejo/production/`. They need no host access.
+2. `ansible/` provisions the Debian host and services.
 
-Terraform manages no host resources. Cloudflared will forward the public hostname to the internal Podman-network origin `http://forgejo:3000`.
+Cloudflared runs on the host's network and forwards the public hostname to Forgejo's loopback listener, `http://127.0.0.1:3000`.
 
 ## Cloudflare Tunnel
 
-```bash
-cd terraform
-cp terraform.tfvars.example terraform.tfvars
-# Fill in the account ID, zone ID, hostname, and scoped API token.
-terraform init
-terraform apply
-terraform output -raw tunnel_token
-```
-
-Store the resulting token in the encrypted Ansible vault when the host layer is configured. Terraform state contains tunnel credentials; use an encrypted, access-controlled remote backend before applying outside a disposable environment.
+The tunnel is managed in the `lab/platform` repository, in `terraform/forgejo/production/`, whose README covers its API token and state. There, `make -s token | pbcopy` copies the token cloudflared runs with, for the vault below.
 
 ## Deploy on the dedicated Debian 12 host
 
@@ -32,7 +23,7 @@ Install Ansible on the host, clone this repository, then configure the encrypted
 cd ansible
 ansible-galaxy collection install -r requirements.yml
 cp group_vars/all/vault.yml.example group_vars/all/vault.yml
-# Set the admin password, PostgreSQL password, and `terraform output -raw tunnel_token`.
+# Set the admin password, PostgreSQL password, and the tunnel's token (make token in lab/platform).
 ansible-vault encrypt group_vars/all/vault.yml
 ansible-playbook -i inventory.ini site.yml --ask-vault-pass
 sudo ../scripts/verify-dind.sh
@@ -71,13 +62,7 @@ Cloudflare's proxied upload limit can reject large image layers. If representati
 ## Validation
 
 ```bash
-cd terraform
-terraform fmt -check -diff
-terraform init -backend=false
-terraform validate
-terraform test
-
-cd ../ansible
+cd ansible
 ansible-lint .
 ansible-playbook --syntax-check -i inventory.ini site.yml
 ```
